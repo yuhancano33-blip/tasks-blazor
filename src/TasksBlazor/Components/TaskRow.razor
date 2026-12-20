@@ -1,0 +1,78 @@
+@using TasksBlazor.Models
+
+<article class="task is-@Task.State.ToString().ToLowerInvariant()">
+    <div class="task-main">
+        <h3>@Task.Title</h3>
+        @if (!string.IsNullOrWhiteSpace(Task.Description))
+        {
+            <p class="muted">@Task.Description</p>
+        }
+        @if (Task.DueDate is { } due)
+        {
+            <p class="due @(IsOverdue ? "overdue" : null)">@(IsOverdue ? "Overdue since" : "Due") @due.ToString("MMM d")</p>
+        }
+    </div>
+
+    <div class="task-actions">
+        <label class="sr-only" for="state-@Task.Id">State of @Task.Title</label>
+        <select id="state-@Task.Id" value="@Task.State" @onchange="OnSelectChanged">
+            @foreach (var state in Enum.GetValues<TaskState>())
+            {
+                <option value="@state">@Label(state)</option>
+            }
+        </select>
+
+        @if (_confirming)
+        {
+            <span class="confirm">
+                Delete?
+                <button type="button" class="link danger" @onclick="ConfirmDelete">Yes</button>
+                <button type="button" class="link" @onclick="() => _confirming = false">No</button>
+            </span>
+        }
+        else
+        {
+            <button type="button" class="link danger" @onclick="() => _confirming = true">Delete</button>
+        }
+    </div>
+</article>
+
+@code {
+    private bool _confirming;
+
+    [Parameter, EditorRequired]
+    public TaskItem Task { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<TaskState> OnStateChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnDelete { get; set; }
+
+    /// <summary>For tests: what "today" is.</summary>
+    [Parameter]
+    public DateTime? Today { get; set; }
+
+    private bool IsOverdue =>
+        Task.State != TaskState.Done && Task.DueDate is { } due && due.Date < (Today ?? DateTime.UtcNow).Date;
+
+    public static string Label(TaskState state) => state switch
+    {
+        TaskState.InProgress => "In progress",
+        _ => state.ToString()
+    };
+
+    private async Task OnSelectChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<TaskState>(e.Value?.ToString(), out var state) && state != Task.State)
+        {
+            await OnStateChanged.InvokeAsync(state);
+        }
+    }
+
+    private async Task ConfirmDelete()
+    {
+        _confirming = false;
+        await OnDelete.InvokeAsync();
+    }
+}

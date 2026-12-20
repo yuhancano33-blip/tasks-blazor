@@ -1,0 +1,202 @@
+@page "/"
+@inject TasksApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Navigation
+
+<PageTitle>Your tasks · Tasks</PageTitle>
+
+<section>
+    <EditForm Model="_newTask" OnValidSubmit="AddAsync" FormName="new-task" class="new-task">
+        <DataAnnotationsValidator />
+        <h1>Your tasks</h1>
+        <div class="new-task-fields">
+            <label class="grow">
+                <span class="sr-only">Title</span>
+                <InputText @bind-Value="_newTask.Title" placeholder="What do you need to do?" />
+            </label>
+            <label>
+                <span class="sr-only">Due date</span>
+                <InputDate @bind-Value="_newTask.DueDate" />
+            </label>
+            <button class="primary" type="submit" disabled="@_saving">Add task</button>
+        </div>
+        <ValidationMessage For="() => _newTask.Title" />
+        <label>
+            <span class="sr-only">Notes</span>
+            <InputTextArea @bind-Value="_newTask.Description" rows="2" placeholder="Notes (optional)" />
+        </label>
+    </EditForm>
+
+    <div class="toolbar" role="group" aria-label="Filter by state">
+        <button type="button" class="chip" aria-pressed="@(_filter is null ? "true" : "false")" @onclick="() => SetFilterAsync(null)">All</button>
+        @foreach (var state in Enum.GetValues<TaskState>())
+        {
+            <button type="button" class="chip" aria-pressed="@(_filter == state ? "true" : "false")" @onclick="() => SetFilterAsync(state)">@TaskRow.Label(state)</button>
+        }
+        <span class="count muted">@_total @(_total == 1 ? "task" : "tasks")</span>
+    </div>
+
+    @if (_error is not null)
+    {
+        <p class="error" role="alert">@_error</p>
+    }
+
+    @if (_loading && _items.Count == 0)
+    {
+        <p class="muted">Loading…</p>
+    }
+    else if (_items.Count == 0)
+    {
+        <p class="empty">@(_filter is null ? "No tasks yet. Add your first one above." : "No tasks with this state.")</p>
+    }
+
+    <div class="list">
+        @foreach (var task in _items)
+        {
+            <TaskRow @key="task.Id" Task="task"
+                     OnStateChanged="state => ChangeStateAsync(task, state)"
+                     OnDelete="() => DeleteAsync(task)" />
+        }
+    </div>
+
+    @if (TotalPages > 1)
+    {
+        <nav class="pager" aria-label="Pages">
+            <button type="button" disabled="@(_page == 1)" @onclick="() => GoToAsync(_page - 1)">Previous</button>
+            <span>Page @_page of @TotalPages</span>
+            <button type="button" disabled="@(_page == TotalPages)" @onclick="() => GoToAsync(_page + 1)">Next</button>
+        </nav>
+    }
+</section>
+
+@code {
+    private const int PageSize = 6;
+
+    private NewTaskModel _newTask = new();
+    private List<TaskItem> _items = new();
+    private TaskState? _filter;
+    private int _page = 1;
+    private int _total;
+    private bool _loading;
+    private bool _saving;
+    private string? _error;
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(_total / (double)PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Navigation.NavigateTo("login");
+            return;
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        await RunAsync(async () =>
+        {
+            var result = await Api.GetTasksAsync(_filter, _page, PageSize);
+            _items = result.Items.ToList();
+            _total = result.TotalCount;
+        });
+        _loading = false;
+    }
+
+    private async Task SetFilterAsync(TaskState? state)
+    {
+        _filter = state;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task GoToAsync(int page)
+    {
+        _page = Math.Clamp(page, 1, TotalPages);
+        await LoadAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        _saving = true;
+        var created = await RunAsync(async () =>
+        {
+            var due = _newTask.DueDate is { } d ? DateTime.SpecifyKind(d.Date, DateTimeKind.Utc) : (DateTime?)null;
+            await Api.CreateAsync(new CreateTaskRequest(
+                _newTask.Title.Trim(),
+                string.IsNullOrWhiteSpace(_newTask.Description) ? null : _newTask.Description.Trim(),
+                due));
+        });
+        _saving = false;
+
+        if (created)
+        {
+            _newTask = new NewTaskModel();
+            await LoadAsync();
+        }
+    }
+
+    private async Task ChangeStateAsync(TaskItem task, TaskState state)
+    {
+        TaskItem? updated = null;
+        var ok = await RunAsync(async () =>
+            updated = await Api.UpdateAsync(task.Id, new UpdateTaskRequest(task.Title, task.Description, task.DueDate, state)));
+
+        if (!ok || updated is null)
+        {
+            return;
+        }
+
+        // In a filtered list the task may no longer belong here, so reload instead of patching.
+        if (_filter is not null && _filter != state)
+        {
+            await LoadAsync();
+        }
+        else
+        {
+            _items = _items.Select(t => t.Id == updated.Id ? updated : t).ToList();
+        }
+    }
+
+    private async Task DeleteAsync(TaskItem task)
+    {
+        if (await RunAsync(() => Api.DeleteAsync(task.Id)))
+        {
+            if (_items.Count == 1 && _page > 1)
+            {
+                _page--;
+            }
+
+            await LoadAsync();
+        }
+    }
+
+    /// <summary>Runs an API call and turns failures into a message. An expired session sends the user to sign in.</summary>
+    private async Task<bool> RunAsync(Func<Task> action)
+    {
+        _error = null;
+        try
+        {
+            await action();
+            return true;
+        }
+        catch (ApiException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            await Auth.SignOutAsync();
+            Navigation.NavigateTo("login");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (HttpRequestException)
+        {
+            _error = "Could not reach the Tasks API. Check that it is running.";
+        }
+
+        return false;
+    }
+}

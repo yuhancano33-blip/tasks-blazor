@@ -1,0 +1,88 @@
+@page "/login"
+@inject TasksApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Navigation
+
+<PageTitle>@(_register ? "Create account" : "Sign in") · Tasks</PageTitle>
+
+<section class="auth-card">
+    <h1>@(_register ? "Create your account" : "Sign in")</h1>
+    <p class="muted">Use your Tasks API account. New here? Create one in a few seconds.</p>
+
+    <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="credentials">
+        <DataAnnotationsValidator />
+
+        <label>
+            Email
+            <InputText @bind-Value="_model.Email" type="email" autocomplete="email" />
+            <ValidationMessage For="() => _model.Email" />
+        </label>
+
+        <label>
+            Password
+            <InputText @bind-Value="_model.Password" type="password" autocomplete="@(_register ? "new-password" : "current-password")" />
+            <ValidationMessage For="() => _model.Password" />
+        </label>
+
+        @if (_error is not null)
+        {
+            <p class="error" role="alert">@_error</p>
+        }
+
+        <button class="primary" type="submit" disabled="@_busy">
+            @(_busy ? "Please wait…" : _register ? "Create account" : "Sign in")
+        </button>
+    </EditForm>
+
+    <button type="button" class="link" @onclick="ToggleMode">
+        @(_register ? "Already have an account? Sign in" : "Don't have an account? Create one")
+    </button>
+</section>
+
+@code {
+    private readonly CredentialsModel _model = new();
+    private bool _register;
+    private bool _busy;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        if (Auth.IsAuthenticated)
+        {
+            Navigation.NavigateTo("");
+        }
+    }
+
+    private void ToggleMode()
+    {
+        _register = !_register;
+        _error = null;
+    }
+
+    private async Task SubmitAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            var session = _register
+                ? await Api.RegisterAsync(_model.Email.Trim(), _model.Password)
+                : await Api.LoginAsync(_model.Email.Trim(), _model.Password);
+
+            await Auth.SignInAsync(session);
+            Navigation.NavigateTo("");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.StatusCode == System.Net.HttpStatusCode.Unauthorized ? "Invalid email or password." : ex.Message;
+        }
+        catch (HttpRequestException)
+        {
+            _error = "Could not reach the Tasks API. Check that it is running and that ApiBaseUrl is correct.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

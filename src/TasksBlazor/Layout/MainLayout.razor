@@ -1,0 +1,33 @@
+﻿@inherits LayoutComponentBase
+@implements IDisposable
+@inject AuthState Auth
+@inject NavigationManager Navigation
+
+<header class="topbar">
+    <span class="brand">Tasks <span class="tag">Blazor</span></span>
+    @if (Auth.IsAuthenticated)
+    {
+        <div class="account">
+            <span class="email">@Auth.Session!.Email</span>
+            <button type="button" class="link" @onclick="SignOut">Sign out</button>
+        </div>
+    }
+</header>
+
+<main class="page">
+    @Body
+</main>
+
+@code {
+    protected override void OnInitialized() => Auth.Changed += OnAuthChanged;
+
+    private void OnAuthChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task SignOut()
+    {
+        await Auth.SignOutAsync();
+        Navigation.NavigateTo("login");
+    }
+
+    public void Dispose() => Auth.Changed -= OnAuthChanged;
+}
